@@ -1,4 +1,4 @@
-name: Nickname Update 876696 (aiohttp + proxy/tor)
+name: Nickname Update mahin (aiohttp + proxy/tor)
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade aiohttp aiohttp-socks stem
 
-      - name: Run nickname update for 876696
+      - name: Run nickname update for mahin
         env:
           ACCESS_TOKEN: ${{ secrets.BMG_ACCESS_TOKEN }}
           USE_TOR: "0"
@@ -52,12 +52,23 @@ jobs:
           UPDATE_PATH = "/user/api/v1/user/info"
 
           ACCESS_TOKEN = os.environ.get("ACCESS_TOKEN", "")
-          TARGET_WORD = "Shadie"
+          TARGET_WORD = "mahin"
           NICK_CMD = "/change nickname "
 
           DETAILS_LEN = 100_000
           MAX_HEADER_UID_LEN = 256
-          TARGET_ID = "876696"
+
+          RAW_TARGET_IDS = """
+          957608
+          957640
+          957656
+          957672
+          957688
+          957704
+          957800
+          957816
+          957832
+          """
 
           PROXIES: list[str] = [
               # "http://user:pass@host:port",
@@ -75,11 +86,21 @@ jobs:
 
           _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
           attempt_counter = itertools.count(1)
+          id_index_counter = itertools.count(0)
           proxy_index_counter = itertools.count(0)
 
 
           def clean_str(val: str) -> str:
               return _SURROGATE_RE.sub("", val)
+
+
+          def parse_target_ids(raw: str) -> list[str]:
+              ids: list[str] = []
+              for line in raw.splitlines():
+                  uid = clean_str(line).strip()
+                  if uid and uid not in ids:
+                      ids.append(uid[:MAX_HEADER_UID_LEN])
+              return ids
 
 
           def trigger_tor_newnym() -> bool:
@@ -95,11 +116,6 @@ jobs:
                   return True
               except Exception:
                   return False
-
-
-          def format_header_uid(base_uid: str) -> str:
-              cleaned = clean_str(base_uid).strip()
-              return cleaned[:MAX_HEADER_UID_LEN] if len(cleaned) > MAX_HEADER_UID_LEN else cleaned
 
 
           def gen_details(length: int = DETAILS_LEN) -> str:
@@ -165,13 +181,14 @@ jobs:
               return aiohttp.ClientSession(connector=connector), chosen_proxy
 
 
-          async def worker(uid: str, use_tor: bool) -> None:
+          async def worker(target_ids: list[str], use_tor: bool) -> None:
               timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SEC)
-              headers = make_headers(uid, ACCESS_TOKEN)
               while True:
                   session, http_proxy = await create_session_and_proxy(use_tor)
                   try:
                       async with session:
+                          uid = target_ids[next(id_index_counter) % len(target_ids)]
+                          headers = make_headers(uid, ACCESS_TOKEN)
                           n = next(attempt_counter)
 
                           if use_tor and TOR_ROTATE_EVERY > 0 and (n % TOR_ROTATE_EVERY == 0):
@@ -214,17 +231,19 @@ jobs:
 
 
           async def main() -> None:
-              uid = format_header_uid(TARGET_ID)
+              target_ids = parse_target_ids(RAW_TARGET_IDS)
+              if not target_ids:
+                  return
               use_tor = os.environ.get("USE_TOR", "0") == "1"
 
               print(
-                  f"uid={uid} proxies={len(PROXIES)} | tor={use_tor} "
+                  f"uids={len(target_ids)} proxies={len(PROXIES)} | tor={use_tor} "
                   f"(stem={HAS_STEM}, socks={HAS_AIOHTTP_SOCKS}) | details_len={DETAILS_LEN}",
                   flush=True,
               )
 
               tasks = [
-                  asyncio.create_task(worker(uid, use_tor))
+                  asyncio.create_task(worker(target_ids, use_tor))
                   for _ in range(CONCURRENCY)
               ]
               await asyncio.gather(*tasks)
