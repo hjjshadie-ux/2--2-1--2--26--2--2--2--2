@@ -1,0 +1,89 @@
+name: (Dark Mode)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Install Tailscale and connect with auth key
+        env:
+          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+        shell: pwsh
+        run: |
+          if (-not $env:TS_AUTHKEY) {
+            Write-Error "TAILSCALE_AUTH_KEY secret is missing or empty."
+            exit 1
+          }
+
+          winget install --id Tailscale.Tailscale --exact --silent --accept-package-agreements --accept-source-agreements
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+
+          Start-Service -Name Tailscale -ErrorAction SilentlyContinue
+          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$env:TS_AUTHKEY" --unattended
+
+      - name: Enable Dark Mode
+        shell: pwsh
+        run: |
+          $themePath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+          if (-not (Test-Path $themePath)) {
+            New-Item -Path $themePath -Force | Out-Null
+          }
+          Set-ItemProperty -Path $themePath -Name "AppsUseLightTheme" -Value 0 -Type DWord
+          Set-ItemProperty -Path $themePath -Name "SystemUsesLightTheme" -Value 0 -Type DWord
+
+      - name: Enable RDP, fix duplicate/reconnect session bugs, and configure runneradmin
+        shell: pwsh
+        run: |
+          $rdpUser = "runneradmin"
+          $rdpPass = "123456"
+          $secPass = ConvertTo-SecureString $rdpPass -AsPlainText -Force
+
+          if (-not (Get-LocalUser -Name $rdpUser -ErrorAction SilentlyContinue)) {
+            New-LocalUser -Name $rdpUser -Password $secPass -FullName $rdpUser -PasswordNeverExpires
+          } else {
+            Set-LocalUser -Name $rdpUser -Password $secPass
+          }
+          Add-LocalGroupMember -Group "Administrators" -Member $rdpUser -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $rdpUser -ErrorAction SilentlyContinue
+
+          $tsBase = "HKLM:\System\CurrentControlSet\Control\Terminal Server"
+          $tsPolicy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
+          if (-not (Test-Path $tsPolicy)) {
+            New-Item -Path $tsPolicy -Force | Out-Null
+          }
+
+          Set-ItemProperty -Path $tsBase -Name "fDenyTSConnections" -Value 0 -Type DWord
+          Set-ItemProperty -Path $tsBase -Name "fSingleSessionPerUser" -Value 1 -Type DWord
+          Set-ItemProperty -Path $tsPolicy -Name "fSingleSessionPerUser" -Value 1 -Type DWord
+          Set-ItemProperty -Path $tsPolicy -Name "fResetBroken" -Value 0 -Type DWord
+          Set-ItemProperty -Path $tsPolicy -Name "MaxDisconnectionTime" -Value 3600000 -Type DWord
+          Set-ItemProperty -Path $tsPolicy -Name "MaxIdleTime" -Value 0 -Type DWord
+          Set-ItemProperty -Path $tsPolicy -Name "MaxConnectionTime" -Value 0 -Type DWord
+
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+
+          $queryOut = cmd /c "query session $rdpUser 2>nul"
+          if ($queryOut) {
+            foreach ($line in $queryOut) {
+              if ($line -match "^\s*rdp-tcp#\d+\s+\S+\s+(\d+)\s+Disc") {
+                cmd /c "logoff $($Matches[1]) 2>nul" | Out-Null
+              }
+            }
+          }
+
+      - name: Print Tailscale IP and hold session
+        shell: pwsh
+        run: |
+          $tsIp = (& "C:\Program Files\Tailscale\tailscale.exe" ip -4).Trim()
+          Write-Host "========================================"
+          Write-Host "Tailscale IP : $tsIp"
+          Write-Host "RDP User     : runneradmin"
+          Write-Host "RDP Pass     : 123456"
+          Write-Host "========================================"
+
+          while ($true) {
+            Start-Sleep -Seconds 60
+          }
