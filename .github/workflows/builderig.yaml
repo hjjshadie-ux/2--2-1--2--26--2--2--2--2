@@ -38,25 +38,16 @@ jobs:
         shell: pwsh
         run: |
           $rdpUser = "runneradmin"
-          $rdpPass = "123456"
-
-          # Relax Windows local password complexity so 123456 is accepted
-          $cfgPath = "$env:TEMP\secpol.cfg"
-          $dbPath = "$env:TEMP\secpol.sdb"
-          secedit /export /cfg $cfgPath /areas SECURITYPOLICY | Out-Null
-          (Get-Content $cfgPath) `
-            -replace "PasswordComplexity\s*=\s*\d+", "PasswordComplexity = 0" `
-            -replace "MinimumPasswordLength\s*=\s*\d+", "MinimumPasswordLength = 0" |
-            Set-Content $cfgPath
-          secedit /configure /db $dbPath /cfg $cfgPath /areas SECURITYPOLICY | Out-Null
-          Remove-Item $cfgPath, $dbPath -Force -ErrorAction SilentlyContinue
-
+          $rdpPass = "Rdp#9xK2mQ7v!"
           $secPass = ConvertTo-SecureString $rdpPass -AsPlainText -Force
+
           if (-not (Get-LocalUser -Name $rdpUser -ErrorAction SilentlyContinue)) {
-            New-LocalUser -Name $rdpUser -Password $secPass -FullName $rdpUser -PasswordNeverExpires
+            New-LocalUser -Name $rdpUser -Password $secPass -FullName $rdpUser -PasswordNeverExpires -ErrorAction Stop
           } else {
-            Set-LocalUser -Name $rdpUser -Password $secPass
+            Set-LocalUser -Name $rdpUser -Password $secPass -ErrorAction Stop
           }
+
+          Enable-LocalUser -Name $rdpUser -ErrorAction SilentlyContinue
           Add-LocalGroupMember -Group "Administrators" -Member $rdpUser -ErrorAction SilentlyContinue
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member $rdpUser -ErrorAction SilentlyContinue
 
@@ -92,7 +83,7 @@ jobs:
           Write-Host "========================================"
           Write-Host "Tailscale IP : $tsIp"
           Write-Host "RDP User     : runneradmin"
-          Write-Host "RDP Pass     : 123456"
+          Write-Host "RDP Pass     : Rdp#9xK2mQ7v!"
           Write-Host "========================================"
 
           while ($true) {
