@@ -1,4 +1,4 @@
-name: (Dark Mode)
+name: Windows RDP over Tailscale (Dark Mode)
 
 on:
   workflow_dispatch:
@@ -39,8 +39,19 @@ jobs:
         run: |
           $rdpUser = "runneradmin"
           $rdpPass = "123456"
-          $secPass = ConvertTo-SecureString $rdpPass -AsPlainText -Force
 
+          # Relax Windows local password complexity so 123456 is accepted
+          $cfgPath = "$env:TEMP\secpol.cfg"
+          $dbPath = "$env:TEMP\secpol.sdb"
+          secedit /export /cfg $cfgPath /areas SECURITYPOLICY | Out-Null
+          (Get-Content $cfgPath) `
+            -replace "PasswordComplexity\s*=\s*\d+", "PasswordComplexity = 0" `
+            -replace "MinimumPasswordLength\s*=\s*\d+", "MinimumPasswordLength = 0" |
+            Set-Content $cfgPath
+          secedit /configure /db $dbPath /cfg $cfgPath /areas SECURITYPOLICY | Out-Null
+          Remove-Item $cfgPath, $dbPath -Force -ErrorAction SilentlyContinue
+
+          $secPass = ConvertTo-SecureString $rdpPass -AsPlainText -Force
           if (-not (Get-LocalUser -Name $rdpUser -ErrorAction SilentlyContinue)) {
             New-LocalUser -Name $rdpUser -Password $secPass -FullName $rdpUser -PasswordNeverExpires
           } else {
